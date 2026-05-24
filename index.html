@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CPBL 重播輔助判決 - 小房間控制台 (白色真實連線版)</title>
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+    <style>
+        :root {
+            --cpbl-blue: #002d56;
+            --cpbl-gold: #b45309;
+            --signal-green: #16a34a;
+            --signal-red: #dc2626;
+            --bg-white: #ffffff;
+            --border-color: #cbd5e1;
+        }
+
+        body {
+            font-family: "Microsoft JhengHei", sans-serif;
+            background-color: #f8fafc; /* 整體大背景改為淺灰藍色襯托 */
+            color: #1e293b;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+        }
+
+        .panel {
+            max-width: 600px;
+            width: 100%;
+            background: var(--bg-white); /* 區塊改為白色背景 */
+            border: 3px solid var(--cpbl-blue);
+            border-radius: 16px;
+            padding: 25px;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1);
+        }
+
+        h1 {
+            color: var(--cpbl-blue);
+            font-size: 22px;
+            text-align: center;
+            margin-top: 0;
+            border-bottom: 2px solid var(--cpbl-blue);
+            padding-bottom: 15px;
+        }
+
+        .connection-box {
+            background: #f1f5f9;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            border: 1px solid var(--border-color);
+        }
+
+        .id-text {
+            color: var(--cpbl-gold);
+            font-weight: bold;
+            font-family: monospace;
+            font-size: 16px;
+        }
+
+        .input-group {
+            display: flex;
+            gap: 10px;
+            margin-top: 10px;
+        }
+
+        input {
+            flex: 1;
+            padding: 10px;
+            border-radius: 6px;
+            border: 1px solid var(--border-color);
+            background: white;
+            color: #1e293b;
+            font-size: 14px;
+        }
+
+        .btn {
+            padding: 10px 20px;
+            border-radius: 6px;
+            font-weight: bold;
+            cursor: pointer;
+            border: none;
+            color: white;
+            transition: all 0.2s;
+        }
+
+        .btn-blue { background-color: #0284c7; }
+        .btn-blue:hover { background-color: #0369a1; }
+        
+        .btn-radio { 
+            background-color: #64748b; 
+            width: 100%; 
+            padding: 15px; 
+            font-size: 18px;
+            margin-top: 15px;
+        }
+        
+        .btn-radio.recording {
+            background-color: var(--signal-red);
+            animation: pulse 1.2s infinite;
+        }
+
+        /* 結束按鈕樣式 */
+        .btn-end {
+            background-color: #e11d48;
+            width: 100%;
+            margin-top: 10px;
+            display: none; /* 預設隱藏，連線後才顯示 */
+        }
+        .btn-end:hover { background-color: #be123c; }
+
+        .btn-reset {
+            background-color: #475569;
+            width: 100%;
+            margin-top: 20px;
+        }
+        .btn-reset:hover { background-color: #334155; }
+
+        .status-bar {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 14px;
+            margin-top: 10px;
+        }
+
+        .dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: #94a3b8;
+        }
+
+        .dot.online { background: var(--signal-green); }
+
+        .audio-container {
+            margin-top: 15px;
+            background: white;
+            padding: 10px;
+            border-radius: 8px;
+            border: 1px solid var(--border-color);
+        }
+
+        audio { width: 100%; }
+
+        @keyframes pulse {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.02); }
+            100% { transform: scale(1); }
+        }
+    </style>
+</head>
+<body>
+
+<div class="panel">
+    <h1>🖥️ CPBL 技術委員室 (小房間端)</h1>
+
+    <div class="connection-box">
+        <div>你的小房間連線 ID：<span id="myId" class="id-text">正在取得 ID...</span></div>
+        <div class="input-group">
+            <input type="text" id="peerIdInput" placeholder="請輸入主審端的 ID">
+            <button class="btn btn-blue" onclick="connectToUmpire()">連線主審</button>
+        </div>
+        <div class="status-bar">
+            <div id="statusDot" class="dot"></div>
+            <span id="statusText">等待連線中...</span>
+        </div>
+    </div>
+
+    <div class="connection-box">
+        <div style="font-weight: bold; color: #0284c7;">🎙️ 無線電對話控制</div>
+        <button class="btn btn-radio" id="talkBtn" disabled onclick="toggleTalk()">🔴 按下發話 (PTT)</button>
+        <button class="btn btn-end" id="endBtn" onclick="endCall()">📴 結束通話 / 掛斷</button>
+        
+        <div class="audio-container">
+            <div style="font-size: 13px; color: #64748b; margin-bottom: 5px;">主審傳來的即時語音：</div>
+            <audio id="remoteAudio" autoplay controls></audio>
+        </div>
+    </div>
+
+    <button class="btn btn-reset" onclick="resetSystem()">🔄 重置系統線路</button>
+</div>
+
+<script>
+    let peer;
+    let currentCall;
+    let localStream;
+    let isTalking = false;
+
+    function initPeer() {
+        peer = new Peer({ debug: 2 });
+
+        peer.on('open', (id) => {
+            document.getElementById('myId').innerText = id;
+            document.getElementById('statusText').innerText = "已開通線路，請將 ID 給予主審，或輸入主審 ID 連線。";
+        });
+
+        peer.on('call', async (call) => {
+            currentCall = call;
+            handleConnectedUI();
+
+            localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+            call.answer(localStream);
+            
+            call.on('stream', (remoteStream) => {
+                document.getElementById('remoteAudio').srcObject = remoteStream;
+            });
+            call.on('close', () => handleDisconnectedUI());
+        });
+    }
+
+    async function connectToUmpire() {
+        const targetId = document.getElementById('peerIdInput').value;
+        if (!targetId) return alert('請輸入主審的 ID');
+
+        document.getElementById('statusText').innerText = "正在連線主審...";
+        localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        
+        currentCall = peer.call(targetId, localStream);
+        
+        currentCall.on('stream', (remoteStream) => {
+            handleConnectedUI();
+            document.getElementById('remoteAudio').srcObject = remoteStream;
+        });
+        currentCall.on('close', () => handleDisconnectedUI());
+    }
+
+    function handleConnectedUI() {
+        document.getElementById('statusDot').className = 'dot online';
+        document.getElementById('statusText').innerText = "🟢 已與主審成功連線！";
+        document.getElementById('talkBtn').disabled = false;
+        document.getElementById('endBtn').style.display = 'block'; // 顯示結束按鈕
+    }
+
+    function handleDisconnectedUI() {
+        document.getElementById('statusDot').className = 'dot';
+        document.getElementById('statusText').innerText = "❌ 通話已結束。";
+        document.getElementById('talkBtn').disabled = true;
+        document.getElementById('talkBtn').classList.remove('recording');
+        document.getElementById('talkBtn').innerText = "🔴 按下發話 (PTT)";
+        document.getElementById('endBtn').style.display = 'none';
+        document.getElementById('remoteAudio').srcObject = null;
+        isTalking = false;
+    }
+
+    function toggleTalk() {
+        const btn = document.getElementById('talkBtn');
+        if (!isTalking) {
+            localStream.getAudioTracks()[0].enabled = true;
+            btn.classList.add('recording');
+            btn.innerText = "⏹️ 停止發話 (通話中)";
+            isTalking = true;
+        } else {
+            localStream.getAudioTracks()[0].enabled = false;
+            btn.classList.remove('recording');
+            btn.innerText = "🔴 按下發話 (PTT)";
+            isTalking = false;
+        }
+    }
+
+    // 結束通話按鈕功能
+    function endCall() {
+        if (currentCall) {
+            currentCall.close();
+        }
+        handleDisconnectedUI();
+    }
+
+    function resetSystem() {
+        if (currentCall) currentCall.close();
+        if (localStream) localStream.getTracks().forEach(track => track.stop());
+        if (peer) peer.destroy();
+
+        document.getElementById('peerIdInput').value = '';
+        handleDisconnectedUI();
+        document.getElementById('statusText').innerText = "線路重置中...";
+        initPeer();
+    }
+
+    initPeer();
+</script>
+</body>
+</html>
